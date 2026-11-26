@@ -48,25 +48,34 @@ class MessagingQueueStockMovAdjService:
 
             user_info = getattr(data, 'user_info', None) or (data.get('user_info') if isinstance(data, dict) else None) or getattr(data, 'user_infos', None) or (data.get('user_infos') if isinstance(data, dict) else None) or {}
             added_by = getattr(data, 'added_by', None) or (data.get('added_by') if isinstance(data, dict) else None)
+            accepted_by = getattr(data, 'accepted_by', None) or (data.get('accepted_by') if isinstance(data, dict) else None)
+            executed_by = getattr(data, 'executed_by', None) or (data.get('executed_by') if isinstance(data, dict) else None)
             
             # If not in top-level, check in items
-            if (not user_info or not added_by or added_by == "System") and data.items:
+            if data.items:
                 for itm in data.items:
                     itm_u = getattr(itm, 'user_info', None) or (itm.get('user_info') if isinstance(itm, dict) else None) or getattr(itm, 'user_infos', None) or (itm.get('user_infos') if isinstance(itm, dict) else None)
                     if itm_u and isinstance(itm_u, dict) and (itm_u.get('email') or itm_u.get('name') or itm_u.get('user_id')):
-                        user_info = itm_u
+                        if not user_info:
+                            user_info = itm_u
                     itm_added = getattr(itm, 'added_by', None) or (itm.get('added_by') if isinstance(itm, dict) else None)
-                    if itm_added and str(itm_added).strip() not in ("System", ""):
+                    if itm_added and str(itm_added).strip() not in ("System", "") and not added_by:
                         added_by = itm_added
-                    if user_info and added_by and added_by != "System":
-                        break
+                    itm_acc = getattr(itm, 'accepted_by', None) or (itm.get('accepted_by') if isinstance(itm, dict) else None)
+                    if itm_acc and str(itm_acc).strip() and not accepted_by:
+                        accepted_by = itm_acc
+                    itm_exec = getattr(itm, 'executed_by', None) or (itm.get('executed_by') if isinstance(itm, dict) else None)
+                    if itm_exec and str(itm_exec).strip() and not executed_by:
+                        executed_by = itm_exec
 
             user_id = getattr(data, 'user_id', None) or (data.get('user_id') if isinstance(data, dict) else None) or user_info.get('user_id') or user_info.get('id')
             user_name = getattr(data, 'user_name', None) or (data.get('user_name') if isinstance(data, dict) else None) or user_info.get('name') or user_info.get('user_name')
             user_email = getattr(data, 'user_email', None) or (data.get('user_email') if isinstance(data, dict) else None) or user_info.get('email')
             user_role = getattr(data, 'user_role', None) or (data.get('user_role') if isinstance(data, dict) else None) or user_info.get('role')
 
-            if not added_by or added_by == "System":
+            if accepted_by and str(accepted_by).strip():
+                added_by = str(accepted_by).strip()
+            elif not added_by or added_by == "System":
                 if not user_name and user_email:
                     user_name = user_email.split("@")[0]
                 final_user = user_name or "System"
@@ -145,13 +154,23 @@ class MessagingQueueStockMovAdjService:
                         action_text = "Stock adjusted"
                     item_description = f"{action_text} via {desc_entity} ({item_entity_id})" if item_entity_id else f"{action_text} via {desc_entity}"
 
+                additional_infos = {
+                    "added_by": added_by,
+                    "user_id": user_id,
+                    "user_info": user_info
+                }
+                if accepted_by:
+                    additional_infos["accepted_by"] = accepted_by
+                if executed_by:
+                    additional_infos["executed_by"] = executed_by
+
                 stock_mov_adj_models.append(StockMovementAdjustment(
                     id=single_stock_mov_adj_id,
                     ui_id=single_ui_id,
                     shop_id=data.shop_id,
                     type=item_adj_type,
                     description=item_description,
-                    additional_infos={"added_by": added_by, "user_id": user_id, "user_info": user_info}
+                    additional_infos=additional_infos
                 ))
 
                 stockmovadj_items_toadd.append(StockMovAdjItems(
@@ -226,6 +245,10 @@ class MessagingQueueStockMovAdjService:
                     item_infos=single_item_infos,
                     products=[single_product],
                     added_by=added_by,
+                    accepted_by=accepted_by,
+                    executed_by=executed_by or accepted_by,
+                    status_updated_by=accepted_by,
+                    additional_infos=additional_infos,
                     user_id=user_id,
                     user_name=user_name,
                     user_email=user_email,
@@ -283,3 +306,69 @@ class MessagingQueueStockMovAdjService:
             ic(f"Failed to publish analytics event from service: {e}")
 
         return {"success": True, "ids":[]}
+
+    async def update_order_accepted_by(self, data: dict):
+        shop_id = data.get("shop_id")
+        order_id = data.get("order_id")
+        order_ui_id = data.get("order_ui_id")
+        accepted_by = data.get("accepted_by")
+        executed_by = data.get("executed_by") or accepted_by
+        status_updated_by = data.get("status_updated_by") or accepted_by
+
+        if not shop_id or not accepted_by:
+            return {"success": False, "msg": "shop_id and accepted_by are required"}
+
+        # 1. Update Mongo Read DB
+        try:
+            from infras.read_db.main import STOCK_MOVEMENT_COLLECTION
+            filter_or = []
+            if order_ui_id:
+                filter_or.append({"description": {"$regex": str(order_ui_id), "$options": "i"}})
+                filter_or.append({"entity_id": str(order_ui_id)})
+                filter_or.append({"order_ui_id": str(order_ui_id)})
+            if order_id:
+                filter_or.append({"description": {"$regex": str(order_id), "$options": "i"}})
+                filter_or.append({"order_id": str(order_id)})
+
+            if filter_or:
+                update_q = {"shop_id": shop_id, "$or": filter_or}
+                update_fields = {
+                    "accepted_by": accepted_by,
+                    "executed_by": executed_by,
+                    "status_updated_by": status_updated_by,
+                    "added_by": accepted_by,
+                    "additional_infos.accepted_by": accepted_by,
+                    "additional_infos.executed_by": executed_by,
+                    "additional_infos.added_by": accepted_by,
+                    "additional_infos.status_updated_by": status_updated_by
+                }
+                res = await STOCK_MOVEMENT_COLLECTION.update_many(update_q, {"$set": update_fields})
+                ic(f"Updated {res.modified_count} stock movement records in Mongo with accepted_by")
+        except Exception as e:
+            ic(f"Error updating Mongo in update_order_accepted_by: {e}")
+
+        # 2. Update Primary Postgres DB
+        try:
+            from sqlalchemy import select
+            from infras.primary_db.main import AsyncInventoryLocalSession
+            from infras.primary_db.models.stock_mov_adj_model import StockMovementAdjustment
+
+            async with AsyncInventoryLocalSession() as session:
+                target_str = str(order_ui_id or order_id)
+                stmt = select(StockMovementAdjustment).where(
+                    StockMovementAdjustment.shop_id == shop_id,
+                    StockMovementAdjustment.description.ilike(f"%{target_str}%")
+                )
+                res = await session.execute(stmt)
+                adjustments = res.scalars().all()
+                for adj in adjustments:
+                    add_info = dict(adj.additional_infos or {})
+                    add_info["accepted_by"] = accepted_by
+                    add_info["executed_by"] = executed_by
+                    add_info["added_by"] = accepted_by
+                    adj.additional_infos = add_info
+                await session.commit()
+        except Exception as e:
+            ic(f"Error updating Postgres in update_order_accepted_by: {e}")
+
+        return {"success": True}

@@ -26,6 +26,8 @@ class CreateStockMovAdjSchema(BaseModel):
     session_id:str
     date:date
     added_by: Optional[str] = None
+    accepted_by: Optional[str] = None
+    executed_by: Optional[str] = None
     user_id: Optional[str] = None
     user_name: Optional[str] = None
     user_email: Optional[str] = None
@@ -91,6 +93,8 @@ class EventCreateStockMovAdjItemSchema(BaseModel):
     order_ui_id: Optional[str] = None
     sale_ui_id: Optional[str] = None
     description: Optional[str] = None
+    accepted_by: Optional[str] = None
+    executed_by: Optional[str] = None
     stocks_before: float
     stocks: float
     stocks_after: float
@@ -106,6 +110,8 @@ class EventCreateStockMovAdjSchema(BaseModel):
     entity_name: Optional[str] = None
     items: List[EventCreateStockMovAdjItemSchema]
     added_by: Optional[str] = None
+    accepted_by: Optional[str] = None
+    executed_by: Optional[str] = None
     user_id: Optional[str] = None
     user_name: Optional[str] = None
     user_email: Optional[str] = None

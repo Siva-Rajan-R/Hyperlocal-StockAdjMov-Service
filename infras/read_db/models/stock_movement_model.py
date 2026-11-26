@@ -55,6 +55,10 @@ class StockMovementReadModel(BaseModel):
 
     products: List[StockMovementProduct] = []
     added_by: Optional[str] = None
+    accepted_by: Optional[str] = None
+    executed_by: Optional[str] = None
+    status_updated_by: Optional[str] = None
+    additional_infos: Optional[dict] = None
     user_id: Optional[str] = None
     user_name: Optional[str] = None
     user_email: Optional[str] = None
