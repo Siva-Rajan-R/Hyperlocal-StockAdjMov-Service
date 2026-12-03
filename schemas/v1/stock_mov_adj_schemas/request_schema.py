@@ -43,6 +43,11 @@ class DeleteStockMovAdjSchema(BaseModel):
     shop_id:str
 
 
+class BulkDeleteStockMovAdjSchema(BaseModel):
+    ids: List[str]
+    shop_id: Optional[str] = None
+
+
 
 class GetAllStockMovAdjSchemas(BaseModel):
     limit:int=10
@@ -53,6 +58,11 @@ class GetStockMovAdjByShopIdSchema(BaseModel):
     limit:int=10
     offset:int=1
     q:Optional[str]=None
+    query:Optional[str]=None
+    type:Optional[str]=None
+    from_date:Optional[str]=None
+    to_date:Optional[str]=None
+    include_meta:Optional[bool]=False
     shop_id:str
 
 

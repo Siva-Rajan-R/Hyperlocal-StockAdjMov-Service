@@ -168,6 +168,78 @@ class StockMovAdjService:
             except Exception as e:
                 ic(f"Failed to publish activity log: {e}")
         return res
+
+    async def bulk_delete(self, shop_id: str, ids: List[str]) -> dict:
+        """Bulk delete stock movement adjustments belonging to shop_id across Postgres and Mongo Read DB."""
+        from infras.read_db.repos.stock_movement_repo import StockMovementReadDbRepo
+
+        deleted_ids: List[str] = []
+        failed_items: List[dict] = []
+
+        seen = set()
+        clean_ids: List[str] = []
+        for raw_id in ids or []:
+            mid = str(raw_id).strip()
+            if mid and mid not in seen:
+                seen.add(mid)
+                clean_ids.append(mid)
+
+        for mid in clean_ids:
+            try:
+                pg_row = await self.stock_mov_adj_obj.delete_for_bulk(shop_id=shop_id, identifier=mid)
+                candidate_ids = [mid]
+                if pg_row:
+                    if pg_row.get("id"):
+                        candidate_ids.append(str(pg_row["id"]))
+                    if pg_row.get("ui_id"):
+                        candidate_ids.append(str(pg_row["ui_id"]))
+
+                mongo_deleted = await StockMovementReadDbRepo.delete_stock_movement(
+                    stock_movement_ids=candidate_ids,
+                    shop_id=shop_id,
+                )
+
+                if pg_row or mongo_deleted:
+                    deleted_ids.append(mid)
+                else:
+                    failed_items.append({"id": mid, "reason": "Stock movement not found in shop"})
+            except Exception as e:
+                ic(f"Error bulk deleting stock movement {mid}: {e}")
+                failed_items.append({"id": mid, "reason": str(e)})
+
+        deleted_count = len(deleted_ids)
+        if deleted_count > 0:
+            await self.session.commit()
+
+            try:
+                from messaging.main import RabbitMQMessagingConfig
+                rabbitmq_msg_obj = RabbitMQMessagingConfig()
+                await rabbitmq_msg_obj.publish_event(
+                    routing_key="activity_logs.routing.key",
+                    exchange_name="activity_logs.exchange",
+                    payload={
+                        "shop_id": shop_id,
+                        **get_activity_log_user_info(),
+                        "service": "StockAdjustment",
+                        "action": "DELETED",
+                        "entity_type": "STOCK_ADJUSTMENTS",
+                        "entity_id": "BULK_DELETE",
+                        "entity_name": f"{deleted_count} Stock Movements",
+                        "description": f"{deleted_count} Stock Movements deleted",
+                        "changes": [],
+                    },
+                    headers={},
+                )
+            except Exception as e:
+                ic(f"Failed to publish bulk delete activity log for stock movements: {e}")
+
+        return {
+            "deleted_count": deleted_count,
+            "failed_count": len(failed_items),
+            "total": len(clean_ids),
+            "deleted_ids": deleted_ids,
+            "failed_items": failed_items,
+        }
     
     async def get_movements(self,data:GetAllStockMovAdjSchemas):
         res=await self.stock_mov_adj_obj.get_movements(data=data)

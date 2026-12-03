@@ -109,6 +109,17 @@ class HandleStockMovAdjRequest:
                 success=False
             )
         )
+
+    async def bulk_delete(self, shop_id: str, ids: List[str]):
+        res = await self.stock_mov_adj_service_obj.bulk_delete(shop_id=shop_id, ids=ids)
+        return SuccessResponseTypDict(
+            detail=BaseResponseTypDict(
+                msg=f"{res['deleted_count']} Stock Movements deleted successfully",
+                status_code=200,
+                success=True,
+            ),
+            data=res,
+        )
     
 
     async def get_stock_movements(self,data:GetAllStockMovAdjSchemas):

@@ -83,20 +83,25 @@ class StockMovementReadDbRepo:
     @staticmethod
     async def get_by_shop_id(
         data:GetStockMovAdjByShopIdSchema
-    ) -> List[dict]:
+    ):
         try:
             from datetime import datetime
             query = {
                 "shop_id": data.shop_id
             }
 
-            if getattr(data, 'query', None):
+            q_val = getattr(data, 'q', None) or getattr(data, 'query', None)
+            if q_val and str(q_val).strip():
+                q_str = str(q_val).strip()
                 query["$or"] = [
-                    {"ui_id": {"$regex": data.query, "$options": "i"}},
-                    {"stock_movement_id": {"$regex": data.query, "$options": "i"}},
-                    {"movement_type": {"$regex": data.query, "$options": "i"}},
-                    {"description": {"$regex": data.query, "$options": "i"}}
+                    {"ui_id": {"$regex": q_str, "$options": "i"}},
+                    {"stock_movement_id": {"$regex": q_str, "$options": "i"}},
+                    {"movement_type": {"$regex": q_str, "$options": "i"}},
+                    {"description": {"$regex": q_str, "$options": "i"}}
                 ]
+            type_val = getattr(data, 'type', None)
+            if type_val and str(type_val).strip() and str(type_val).strip().upper() != "ALL":
+                query["movement_type"] = {"$regex": f"^{str(type_val).strip()}$", "$options": "i"}
             if getattr(data, 'from_date', None):
                 try:
                     from_dt = datetime.strptime(data.from_date, "%Y-%m-%d")
@@ -116,18 +121,25 @@ class StockMovementReadDbRepo:
 
             limit = getattr(data, 'limit', 10) or 10
             offset = getattr(data, 'offset', 1) or 1
+            if offset < 1:
+                offset = 1
             skip = max(0, (offset - 1) * limit)
+            include_meta = bool(getattr(data, "include_meta", False))
 
             cursor = STOCK_MOVEMENT_COLLECTION.find(
                 query,
                 {"_id": 0}
             ).sort([("created_at", -1), ("adjusted_date", -1), ("_id", -1)]).skip(skip).limit(limit)
 
-            return await cursor.to_list(length=limit)
+            items = await cursor.to_list(length=limit)
+            if include_meta:
+                total_count = int(await STOCK_MOVEMENT_COLLECTION.count_documents(query))
+                return {"movements": items, "total_count": total_count}
+            return items
 
         except Exception as e:
             ic(f"Error in get_by_shop_id: {e}")
-            return []
+            return {"movements": [], "total_count": 0} if getattr(data, "include_meta", False) else []
 
     @staticmethod
     async def get_by_id(
@@ -165,3 +177,23 @@ class StockMovementReadDbRepo:
         except Exception as e:
             ic(f"Error in get_by_product_id: {e}")
             return []
+
+    @staticmethod
+    async def delete_stock_movement(stock_movement_ids: List[str], shop_id: str) -> bool:
+        """Delete matching stock movement documents from Mongo Read DB scoped to shop_id."""
+        try:
+            candidates = list({str(mid).strip() for mid in (stock_movement_ids or []) if mid and str(mid).strip()})
+            if not candidates:
+                return False
+            result = await STOCK_MOVEMENT_COLLECTION.delete_many({
+                "shop_id": shop_id,
+                "$or": [
+                    {"stock_movement_id": {"$in": candidates}},
+                    {"ui_id": {"$in": candidates}},
+                    {"id": {"$in": candidates}},
+                ],
+            })
+            return result.deleted_count > 0
+        except Exception as e:
+            ic(f"Error deleting stock movement from Read DB: {e}")
+            return False

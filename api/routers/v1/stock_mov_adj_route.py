@@ -1,9 +1,10 @@
 from hyperlocal_platform.core.enums.timezone_enum import TimeZoneEnum
 from ...handlers.stock_mov_adj_handler import HandleStockMovAdjRequest
-from fastapi import APIRouter,Query,Depends
+from fastapi import APIRouter,Query,Depends,Request
 from infras.primary_db.main import AsyncSession,get_pg_async_session
 from typing import Optional,Annotated,List
-from schemas.v1.stock_mov_adj_schemas.request_schema import CreateStockMovAdjSchema,DeleteStockMovAdjSchema,GetStockMovAdjByIdSchema,GetAllStockMovAdjSchemas,GetStockMovAdjByShopIdSchema,GetStockMovAdjByProductIdSchema
+from core.utils.user_context import verify_delete_eligibility
+from schemas.v1.stock_mov_adj_schemas.request_schema import CreateStockMovAdjSchema,DeleteStockMovAdjSchema,BulkDeleteStockMovAdjSchema,GetStockMovAdjByIdSchema,GetAllStockMovAdjSchemas,GetStockMovAdjByShopIdSchema,GetStockMovAdjByProductIdSchema
 
 
 router=APIRouter(
@@ -19,6 +20,18 @@ ASYNC_PG_SESSION=Annotated[AsyncSession,Depends(get_pg_async_session)]
 @router.post("")
 async def create(data:CreateStockMovAdjSchema,session:ASYNC_PG_SESSION):
     return await HandleStockMovAdjRequest(session=session).create(data=data)
+
+
+@router.post("/{shop_id}/bulk-delete")
+async def bulk_delete_stock_movements(shop_id: str, data: BulkDeleteStockMovAdjSchema, request: Request, session: ASYNC_PG_SESSION):
+    await verify_delete_eligibility(request=request, shop_id=shop_id, required_permission="delete_stock_adj")
+    return await HandleStockMovAdjRequest(session=session).bulk_delete(shop_id=shop_id, ids=data.ids)
+
+
+@router.delete("/{shop_id}/bulk")
+async def bulk_delete_stock_movements_del(shop_id: str, data: BulkDeleteStockMovAdjSchema, request: Request, session: ASYNC_PG_SESSION):
+    await verify_delete_eligibility(request=request, shop_id=shop_id, required_permission="delete_stock_adj")
+    return await HandleStockMovAdjRequest(session=session).bulk_delete(shop_id=shop_id, ids=data.ids)
 
 
 @router.delete("/{shop_id}/{id}")

@@ -78,6 +78,28 @@ class StockMovAdjRepo:
         res=(await self.session.execute(stmt)).mappings().all()
         ic(res)
         return res
+
+    async def delete_for_bulk(self, shop_id: str, identifier: str) -> Optional[dict]:
+        """Delete a stock movement adjustment belonging to shop_id by id or ui_id, cleaning child items."""
+        lookup_stmt = select(StockMovementAdjustment.id, StockMovementAdjustment.ui_id).where(
+            StockMovementAdjustment.shop_id == shop_id,
+            or_(StockMovementAdjustment.id == identifier, StockMovementAdjustment.ui_id == identifier),
+        )
+        existing = (await self.session.execute(lookup_stmt)).mappings().first()
+        if not existing:
+            return None
+
+        pg_id = existing["id"]
+        await self.session.execute(
+            delete(StockMovAdjItems).where(StockMovAdjItems.stock_move_adj_id == pg_id)
+        )
+        del_stmt = (
+            delete(StockMovementAdjustment)
+            .where(StockMovementAdjustment.id == pg_id, StockMovementAdjustment.shop_id == shop_id)
+            .returning(*self.stockmovadj_cols)
+        )
+        deleted_row = (await self.session.execute(del_stmt)).mappings().first()
+        return dict(deleted_row) if deleted_row else {"id": pg_id, "ui_id": existing.get("ui_id")}
     
     async def get_movements(self,data:GetAllStockMovAdjSchemas):
         offset=data.offset-1 if data.offset>0 else 0
