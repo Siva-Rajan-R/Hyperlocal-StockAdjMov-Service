@@ -3,6 +3,7 @@ from ..models.stock_movement_model import StockMovementReadModel
 from icecream import ic
 from schemas.v1.stock_mov_adj_schemas.request_schema import GetAllStockMovAdjSchemas,GetStockAdjByInventoryIdSchema,GetStockMovAdjByIdSchema,GetStockMovAdjByShopIdSchema,GetStockMovAdjByProductIdSchema
 from typing import List,Optional,Dict
+import re
 
 class StockMovementReadDbRepo:
 
@@ -101,7 +102,20 @@ class StockMovementReadDbRepo:
                 ]
             type_val = getattr(data, 'type', None)
             if type_val and str(type_val).strip() and str(type_val).strip().upper() != "ALL":
-                query["movement_type"] = {"$regex": f"^{str(type_val).strip()}$", "$options": "i"}
+                type_key = str(type_val).strip().upper()
+                exchange_pattern = (
+                    "OFFLINE_SALES_EXCHANGE|ONLINE_SALES_EXCHANGE|"
+                    "OFFLINE_EXCHANGE|ONLINE_EXCHANGE|"
+                    "OFFLINE_EXCHANGE_RETURN|ONLINE_EXCHANGE_RETURN|"
+                    "SALES_EXCHANGE|EXCHANGE"
+                )
+                broad_type_patterns = {
+                    "SALES_EXCHANGE": exchange_pattern,
+                    "EXCHANGE": exchange_pattern,
+                    "SALES_RETURN": "SALES_RETURN|OFFLINE_SALES_RETURN|ONLINE_SALES_RETURN",
+                }
+                pattern = broad_type_patterns.get(type_key, re.escape(type_key))
+                query["movement_type"] = {"$regex": f"^({pattern})$", "$options": "i"}
             if getattr(data, 'from_date', None):
                 try:
                     from_dt = datetime.strptime(data.from_date, "%Y-%m-%d")
